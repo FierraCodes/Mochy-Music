@@ -47,6 +47,9 @@ class LoudnessAudioProcessor(
     private var attack = 0f
     private var release = 0f
     private var limiterRelease = 0f
+    private val meter = LoudnessMeter()
+    /** auto-gain's current gain, following the meter slowly so it rides the song instead of pumping */
+    private var autoDb = 0f
 
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount !in 1..2) {
@@ -63,6 +66,7 @@ class LoudnessAudioProcessor(
     fun canBypass(): Boolean {
         if (channels == 0) return false
         if (service.loudness.enabled || amount != 0f) return false
+        if (autoGainOn()) return false
         val normBoostDb = if (service.normalize) level.boostDb else 0f
         if (normBoostDb > 0.01f || abs(normGain - 1f) > 0.001f) return false
         if (service.loudnessReductionDb != 0f) service.loudnessReductionDb = 0f
@@ -79,9 +83,10 @@ class LoudnessAudioProcessor(
         }
         val params = service.loudness
         val target = if (params.enabled) 1f else 0f
+        val auto = autoGainOn()
         val normBoostDb = if (service.normalize) level.boostDb.coerceIn(0f, 3f) else 0f
-        val targetNormGain = if (normBoostDb > 0.01f) 10f.pow(normBoostDb / 20f) else 1f
-        val normActive = targetNormGain > 1.001f || abs(normGain - 1f) > 0.001f
+        val targetNormGain = if (auto) 10f.pow(autoDb / 20f) else if (normBoostDb > 0.01f) 10f.pow(normBoostDb / 20f) else 1f
+        val normActive = auto || abs(targetNormGain - 1f) > 0.001f || abs(normGain - 1f) > 0.001f
         val out = replaceOutputBuffer(bytes)
         if (target == 0f && amount == 0f && !normActive) {
             service.loudnessReductionDb = 0f
@@ -97,6 +102,8 @@ class LoudnessAudioProcessor(
         inputBuffer.order(ByteOrder.nativeOrder())
         inputBuffer.asShortBuffer().get(pcm, 0, count)
         inputBuffer.position(inputBuffer.position() + count * 2)
+        // measured before any gain; the new gain is used from the next buffer on
+        if (auto) updateAutoGain(frames)
         val scale = 1f / 32768f
 
         // pure in-app track normalization boost (when Loudness FX itself is off): smooth linear gain + soft peak limiter
@@ -196,6 +203,16 @@ class LoudnessAudioProcessor(
         out.flip()
     }
 
+    private fun autoGainOn(): Boolean = service.normalize && service.replayGain.autoGain
+
+    private fun updateAutoGain(frames: Int) {
+        meter.add(pcm, frames)
+        val lufs = meter.lufs
+        if (lufs.isNaN()) return
+        val want = (service.replayGain.targetLufs - lufs).coerceIn(-AutoMaxCutDb, AutoMaxBoostDb)
+        autoDb += (want - autoDb) * (1f - exp(-frames / (AutoSeconds * sampleRate)))
+    }
+
     private fun replaceOutputBuffer(size: Int): ByteBuffer {
         if (buffer.capacity() < size) {
             buffer = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
@@ -229,6 +246,7 @@ class LoudnessAudioProcessor(
             attack = 1f - exp(-1f / (0.008f * sampleRate))
             release = 1f - exp(-1f / (0.18f * sampleRate))
             limiterRelease = 1f - exp(-1f / (0.08f * sampleRate))
+            meter.configure(sampleRate, channels)
         }
         val params = service.loudness
         amount = if (params.enabled) 1f else 0f
@@ -236,7 +254,7 @@ class LoudnessAudioProcessor(
         limiterGain = 1f
         gain = 10f.pow(params.boostDb.coerceIn(0f, 12f) / 20f)
         val normBoostDb = if (service.normalize) level.boostDb.coerceIn(0f, 3f) else 0f
-        normGain = if (normBoostDb > 0.01f) 10f.pow(normBoostDb / 20f) else 1f
+        normGain = if (autoGainOn()) 10f.pow(autoDb / 20f) else if (normBoostDb > 0.01f) 10f.pow(normBoostDb / 20f) else 1f
     }
 
     override fun reset() {
@@ -252,6 +270,9 @@ class LoudnessAudioProcessor(
         private const val ToggleSeconds = 0.15f
         private const val Ceiling = 0.944f
         private const val Knee = 0.95f
+        private const val AutoSeconds = 2f
+        private const val AutoMaxBoostDb = 9f
+        private const val AutoMaxCutDb = 15f
 
         private fun toPcm(sample: Float): Short {
             val a = abs(sample)

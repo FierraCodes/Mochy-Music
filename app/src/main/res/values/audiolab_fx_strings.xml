@@ -15,7 +15,11 @@
     <string name="fx_rg_track">Track</string>
     <string name="fx_rg_album">Album</string>
     <string name="fx_preamp">Preamp</string>
-    <string name="fx_replaygain_note">Songs that carry ReplayGain (Monochrome\'s FLACs, many of your own files) even out by it: Track keeps every song level, Album keeps an album\'s quiet and loud songs as mastered. YouTube songs use YouTube\'s loudness.</string>
+    <string name="fx_target_loudness">Target loudness</string>
+    <string name="fx_norm_per_song">Per song</string>
+    <string name="fx_norm_auto_gain">Auto-gain</string>
+    <string name="fx_auto_gain_note">Auto-gain listens to what\'s playing and keeps it near the target all the time, for every song, with or without loudness info. Quiet intros come up and loud choruses go down, like radio. It can lift by 9 dB at most, and a limiter keeps peaks from clipping.</string>
+    <string name="fx_replaygain_note">Every song is brought to the target loudness: YouTube songs by YouTube\'s loudness, songs that carry ReplayGain (Monochrome\'s FLACs, many of your own files) by theirs. Track keeps every song level, Album keeps an album\'s quiet and loud songs as mastered. Quiet songs are lifted by 3 dB at most. -14 LUFS is what YouTube and Spotify use.</string>
 
     <string name="fx_spatial_title">Spatial audio</string>
     <string name="fx_mode_crossfeed">Crossfeed</string>

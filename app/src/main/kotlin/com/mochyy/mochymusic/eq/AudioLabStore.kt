@@ -114,8 +114,9 @@ data class SpatialSettings(
 data class NormalizeSettings(
     val replayGainMode: ReplayGainMode = ReplayGainMode.Track,
     val preampDb: Float = 3f,
+    val autoGain: Boolean = false,
 ) {
-    fun toParams() = ReplayGainParams(replayGainMode, preampDb)
+    fun toParams() = ReplayGainParams(replayGainMode, preampDb, autoGain)
 }
 
 @Serializable

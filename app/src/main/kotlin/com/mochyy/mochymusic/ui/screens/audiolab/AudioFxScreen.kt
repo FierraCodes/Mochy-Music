@@ -204,6 +204,12 @@ private fun LoudnessCard(viewModel: AudioLabViewModel) {
                         color = LabColors.Secondary,
                     )
                     LabChips(
+                        chips = listOf(LabChip("song", stringResource(R.string.fx_norm_per_song)), LabChip("auto", stringResource(R.string.fx_norm_auto_gain))),
+                        selectedKey = if (rg.autoGain) "auto" else "song",
+                        onSelect = { key -> viewModel.updateNormalize { it.copy(autoGain = key == "auto") } },
+                    )
+                    // album only means something for one volume per song
+                    if (!rg.autoGain) LabChips(
                         chips = listOf(LabChip("track", stringResource(R.string.fx_rg_track)), LabChip("album", stringResource(R.string.fx_rg_album))),
                         selectedKey = if (rg.replayGainMode == com.mochyy.mochymusic.eq.audio.ReplayGainMode.Album) "album" else "track",
                         onSelect = { key ->
@@ -211,11 +217,13 @@ private fun LoudnessCard(viewModel: AudioLabViewModel) {
                                 it.copy(replayGainMode = if (key == "album") com.mochyy.mochymusic.eq.audio.ReplayGainMode.Album else com.mochyy.mochymusic.eq.audio.ReplayGainMode.Track)
                             }
                         },
+                        modifier = Modifier.padding(top = 6.dp),
                     )
-                    LabSlider(stringResource(R.string.fx_preamp), (if (rg.preampDb > 0) "+" else "") + String.format("%.1f dB", rg.preampDb), rg.preampDb,
-                        { v -> viewModel.updateNormalize { it.copy(preampDb = (v * 2).roundToInt() / 2f) } }, -6f..6f)
+                    // the stored preamp is the target minus replaygain's -18 lufs reference, so old settings keep their level
+                    LabSlider(stringResource(R.string.fx_target_loudness), String.format("%.1f LUFS", rg.toParams().targetLufs), rg.toParams().targetLufs,
+                        { v -> viewModel.updateNormalize { it.copy(preampDb = (v * 2).roundToInt() / 2f - com.mochyy.mochymusic.eq.audio.ReplayGainParams.REPLAYGAIN_LUFS) } }, -23f..-9f)
                     Text(
-                        stringResource(R.string.fx_replaygain_note),
+                        stringResource(if (rg.autoGain) R.string.fx_auto_gain_note else R.string.fx_replaygain_note),
                         fontFamily = InterFontFamily, fontSize = 12.sp, lineHeight = 16.sp, color = LabColors.Secondary,
                         modifier = Modifier.padding(top = 4.dp),
                     )

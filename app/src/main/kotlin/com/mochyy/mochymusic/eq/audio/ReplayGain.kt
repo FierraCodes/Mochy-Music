@@ -15,7 +15,20 @@ data class ReplayGainParams(
     val mode: ReplayGainMode = ReplayGainMode.Track,
     /** monochrome's default: replaygain's 89 db reference sits a little quiet for phones */
     val preampDb: Float = 3f,
-)
+    /** auto-gain: the audio itself is measured live and kept near the target, instead of one volume per song */
+    val autoGain: Boolean = false,
+) {
+    /** the loudness every song is brought to: replaygain 2's -18 lufs reference plus the preamp, so the preamp is the target */
+    val targetLufs: Float get() = REPLAYGAIN_LUFS + preampDb
+
+    /** added to youtube's loudnessDb gain, which on its own brings a song to youtube's -14 lufs */
+    val youtubeOffsetDb: Float get() = targetLufs - YOUTUBE_LUFS
+
+    companion object {
+        const val REPLAYGAIN_LUFS = -18f
+        const val YOUTUBE_LUFS = -14f
+    }
+}
 
 /** one player's song replaygain from its file (monochrome flacs, many local files), read from vorbis comments on track change; it can only bring a song down and never takes a peak past full scale */
 class ReplayGainTags {
@@ -70,13 +83,20 @@ class ReplayGainTags {
 
     /** the volume factor for params; 1 when there's nothing to apply */
     fun linear(params: ReplayGainParams, normalize: Boolean): Float {
-        if (!normalize) return 1f
+        if (!normalize || params.autoGain) return 1f
+        val gainDb = gainDb(params) ?: return 1f
         val album = params.mode == ReplayGainMode.Album
-        val gain = (if (album) albumGain ?: trackGain else trackGain ?: albumGain) ?: return 1f
         val peak = if (album) albumPeak ?: trackPeak else trackPeak ?: albumPeak
-        var factor = 10f.pow((gain + params.preampDb) / 20f)
+        var factor = 10f.pow(gainDb / 20f)
         if (peak != null && peak > 0f) factor = min(factor, 1f / peak)
         return factor.coerceIn(0.03f, 1f)
+    }
+
+    /** db that takes this song to params' target, before the peak and full scale limits; null without tags */
+    fun gainDb(params: ReplayGainParams): Float? {
+        val album = params.mode == ReplayGainMode.Album
+        val gain = (if (album) albumGain ?: trackGain else trackGain ?: albumGain) ?: return null
+        return gain + params.preampDb
     }
 
     companion object {

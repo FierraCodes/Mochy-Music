@@ -1515,7 +1515,9 @@ class MusicService :
             dataStore.data
                 .map { it[AudioNormalizationKey] ?: true }
                 .distinctUntilChanged(),
-        ) { format, normalizeAudio ->
+            // a new target loudness applies to the song already playing
+            audioLab.normalize,
+        ) { format, normalizeAudio, _ ->
             format to normalizeAudio
         }.collectLatest(scope) { (format, normalizeAudio) ->
             audioFx.normalize = normalizeAudio
@@ -1855,8 +1857,8 @@ class MusicService :
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 replayGain.update(tracks)
-                // a mix's next song gets its level before it's heard, not when it takes over
-                if (player !== this@MusicService.player) updateTrackLevel(player)
+                // a mix's next song gets its level before it's heard; the main song's tags only arrive now, so its level is redone too
+                updateTrackLevel(player)
                 val mediaId = player.currentMediaItem?.mediaId
                 val format = StreamFacts.selectedAudio(tracks)
                 // a better copy still loading stays out of the badge until it's heard
@@ -3444,8 +3446,9 @@ class MusicService :
                     resolvedSourceIds[currentMediaId].let { it != null && it != com.mochyy.mochymusic.modules.SourceModules.YouTubeId }
                 // multichannel dolby tracks keep their own mastering gain
                 val multichannel = withContext(Dispatchers.Main) { (target.audioFormat?.channelCount ?: 2) > 2 }
-                if (normalizeAudio && currentMediaId != null && !fromModule && !multichannel) {
-                    val format = withContext(Dispatchers.IO) {
+                // auto-gain sets the level live in LoudnessAudioProcessor, so the per-song level stays flat
+                if (normalizeAudio && currentMediaId != null && !multichannel && !audioFx.replayGain.autoGain) {
+                    val format = if (fromModule) null else withContext(Dispatchers.IO) {
                         database.format(currentMediaId).first()
                     }
                     val loudness = format?.loudnessDb ?: format?.perceptualLoudnessDb
@@ -3453,10 +3456,17 @@ class MusicService :
                     withContext(Dispatchers.Main) {
                         // Ignore stale lookup if track changed while querying DB
                         if (target.currentMediaItem?.mediaId != currentMediaId) return@withContext
-                        if (loudness != null) {
-                            val clampedDb = (-loudness.toFloat()).coerceIn(MIN_GAIN_MB / 100f, MAX_GAIN_MB / 100f)
+                        val params = audioFx.replayGain
+                        // read here on main, after onTracksChanged, so it's this song's tags and not the last one's
+                        val tagGainDb = playerReplayGain[target]?.takeIf { it.present }?.gainDb(params)
+                        if (tagGainDb != null) {
+                            // the sink turns a loud tagged song down; a quiet one is lifted here so it reaches the target too
+                            level.set(tagGainDb.coerceAtLeast(0f))
+                        } else if (loudness != null) {
+                            // youtube's number aims for -14 lufs, the offset moves it to the chosen target
+                            val clampedDb = (params.youtubeOffsetDb - loudness.toFloat()).coerceIn(MIN_GAIN_MB / 100f, MAX_GAIN_MB / 100f)
                             level.set(clampedDb)
-                            Timber.tag(TAG).i("In-app track normalization applied: $clampedDb dB (from loudness: $loudness)")
+                            Timber.tag(TAG).i("In-app track normalization applied: $clampedDb dB (from loudness: $loudness, target ${params.targetLufs} LUFS)")
                         } else {
                             level.set(0f)
                             Timber.tag(TAG).w("Normalization enabled but no loudness data available - no normalization applied")
